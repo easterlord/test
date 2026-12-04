@@ -1,0 +1,82 @@
+# ============================================================================
+# Deploy KGF FY 83/84 to GitHub Pages (static export)
+# ----------------------------------------------------------------------------
+# One-time repo setup (Settings → Pages → Build and deployment → Source):
+#   select "GitHub Actions".
+#
+# Optional repo Variables (Settings → Secrets and variables → Actions →
+# Variables → New repository variable):
+#   NEXT_PUBLIC_BASE_PATH  e.g. "/<repo-name>"  — ONLY needed when the site is
+#                           served from https://<user>.github.io/<repo>/
+#                           (leave unset for a custom domain at the root).
+#   CUSTOM_DOMAIN          e.g. "www.myfund.com" — writes the CNAME file into
+#                           the published artifact so a custom domain sticks.
+#
+# Data note: this app stores everything in the browser (localStorage). Every
+# visitor gets a fresh, isolated dataset — there is no shared server database.
+# ============================================================================
+
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build static export
+        run: bun run build:static
+        env:
+          NEXT_PUBLIC_BASE_PATH: ${{ vars.NEXT_PUBLIC_BASE_PATH }}
+
+      - name: Prepare Pages output
+        run: |
+          # Bypass Jekyll so `_next/` assets are served (blank-page fix)
+          touch out/.nojekyll
+          # SPA fallback: serve the app shell for unknown/deep-link paths
+          cp out/index.html out/404.html
+          # Optional custom domain
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            printf '%s\n' "$CUSTOM_DOMAIN" > out/CNAME
+          fi
+        env:
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
